@@ -1,1 +1,148 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#fff8fb">
+<title>音樂記憶挑戰</title>
+<style>
+:root{--ink:#51465a;--pink:#ffd9e8;--yellow:#fff0b8;--blue:#d9edff;--green:#d9f2df;--paper:#fffafd}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:22px 14px 34px;background:linear-gradient(145deg,#fff8fb,#f2f7ff);font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;color:var(--ink);display:flex;justify-content:center;align-items:center}
+main{width:min(100%,520px);text-align:center;background:#ffffffd9;border:1px solid #fff;border-radius:28px;padding:clamp(18px,5vw,30px);box-shadow:0 12px 38px #8b78951c}
+h1{font-size:clamp(25px,6vw,34px);margin:0 0 6px;letter-spacing:1px}
+.sub{margin:0 0 20px;color:#8a7d91;font-size:14px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px}
+.stat{background:#faf5fb;border-radius:15px;padding:10px}
+.stat small{display:block;color:#94879a;font-size:12px}
+.stat strong{font-size:23px}
+.status{min-height:46px;display:flex;align-items:center;justify-content:center;font-weight:650;font-size:15px;margin:4px 0 14px}
+.pad{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;max-width:360px;margin:0 auto 20px}
+.note{border:0;border-radius:23px;aspect-ratio:1.25;min-height:112px;font-size:clamp(36px,10vw,50px);cursor:pointer;touch-action:manipulation;box-shadow:inset 0 -5px #0000000a,0 5px 13px #6b59651a;transition:transform .12s,filter .12s;user-select:none;-webkit-tap-highlight-color:transparent}
+.note:active,.note.lit{transform:scale(.96);filter:brightness(.94)}
+.note:disabled{cursor:default}
+.n0{background:var(--pink)}.n1{background:var(--yellow)}.n2{background:var(--blue)}.n3{background:var(--green)}
+.controls{display:flex;gap:9px;justify-content:center;flex-wrap:wrap}
+button.control{border:0;border-radius:999px;padding:12px 17px;background:#f0e9f3;color:var(--ink);font-weight:650;font-size:14px;cursor:pointer;touch-action:manipulation}
+button.primary{background:#80658d;color:white;padding-inline:24px}
+button:focus-visible{outline:3px solid #9b7eaa;outline-offset:3px}
+.hint{font-size:12px;color:#a095a5;margin:17px 0 0;line-height:1.6}
+@media(min-width:600px){body{padding:36px}.note{min-height:135px}}
+</style>
+</head>
+<body>
+<main>
+<h1>🎵 音樂記憶挑戰</h1>
+<p class="sub">聽音符、記順序，挑戰你的記憶力！</p>
+<div class="stats">
+  <div class="stat"><small>目前分數</small><strong id="score">0</strong></div>
+  <div class="stat"><small>最高紀錄</small><strong id="best">0</strong></div>
+</div>
+<div class="status" id="status" role="status" aria-live="polite">按下「開始遊戲」就可以開始囉！</div>
+<div class="pad" aria-label="音符按鈕">
+  <button class="note n0" data-note="0" aria-label="Do">🎵</button>
+  <button class="note n1" data-note="1" aria-label="Re">🎵</button>
+  <button class="note n2" data-note="2" aria-label="Mi">🎵</button>
+  <button class="note n3" data-note="3" aria-label="Fa">🎵</button>
+</div>
+<div class="controls">
+  <button class="control primary" id="start">開始遊戲</button>
+  <button class="control" id="replay" disabled>重播音符</button>
+  <button class="control" id="sound">🔊 音效開</button>
+</div>
+<p class="hint">先聽完系統播放的音符，再依照相同順序點擊。<br>每答對一輪，音符就會增加一個！</p>
+</main>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const pads = [...document.querySelectorAll('.note')];
+  const frequencies = [261.63,293.66,329.63,349.23];
+  let audio = null, sequence = [], inputIndex = 0, score = 0;
+  let accepting = false, soundOn = true, busy = false, gameActive = false;
+  let best = 0;
+  try { best = Number(localStorage.getItem('musicMemoryBest') || 0); } catch(e) {}
+  $('best').textContent = best;
 
+  function setStatus(message){ $('status').textContent = message; }
+  function updateScore(){ $('score').textContent = score; }
+  function getAudio(){
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audio) audio = new Ctx();
+    if (audio.state === 'suspended') audio.resume().catch(()=>{});
+    return audio;
+  }
+  function tone(index, duration=0.28){
+    if (!soundOn) return;
+    const ctx = getAudio();
+    if (!ctx) return;
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = 'sine'; osc.frequency.value = frequencies[index];
+    gain.gain.setValueAtTime(0.0001,ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.22,ctx.currentTime+0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001,ctx.currentTime+duration);
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(); osc.stop(ctx.currentTime+duration+0.03);
+  }
+  const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
+  async function flash(index, duration=430){
+    const btn = pads[index];
+    btn.classList.add('lit');
+    tone(index,Math.min(.34,duration/1000));
+    await wait(duration);
+    btn.classList.remove('lit');
+  }
+  async function playSequence(){
+    if (busy || !sequence.length) return;
+    busy = true; accepting = false;
+    $('replay').disabled = true;
+    setStatus('請仔細聽音符！');
+    await wait(350);
+    for (const note of sequence){ await flash(note,420); await wait(180); }
+    busy = false;
+    if(gameActive){ accepting = true; inputIndex = 0; $('replay').disabled = false; setStatus('換你了！請照順序點擊音符。'); }
+  }
+  function nextRound(){
+    sequence.push(Math.floor(Math.random()*4));
+    playSequence();
+  }
+  function startGame(){
+    getAudio();
+    sequence=[]; score=0; inputIndex=0; gameActive=true; accepting=false; busy=false;
+    updateScore(); $('start').textContent='重新開始';
+    nextRound();
+  }
+  async function choose(index){
+    if(!accepting || busy || !gameActive) return;
+    accepting=false;
+    await flash(index,230);
+    if(index !== sequence[inputIndex]){
+      gameActive=false; accepting=false;
+      setStatus('差一點！本次分數：'+score+' 分，再玩一次吧！');
+      $('start').textContent='再玩一次'; $('replay').disabled=true;
+      if(score>best){best=score;$('best').textContent=best;try{localStorage.setItem('musicMemoryBest',String(best));}catch(e){}}
+      return;
+    }
+    inputIndex++;
+    if(inputIndex===sequence.length){
+      score++; updateScore();
+      setStatus('答對了！準備下一輪…');
+      await wait(650);
+      if(gameActive) nextRound();
+    } else {
+      accepting=true;
+      setStatus('答對了，繼續下一個！');
+    }
+  }
+  pads.forEach((btn)=>btn.addEventListener('click',()=>choose(Number(btn.dataset.note))));
+  $('start').addEventListener('click',startGame);
+  $('replay').addEventListener('click',()=>{if(gameActive && !busy) playSequence();});
+  $('sound').addEventListener('click',()=>{
+    soundOn=!soundOn; $('sound').textContent=soundOn?'🔊 音效開':'🔇 音效關';
+    if(soundOn) getAudio();
+  });
+})();
+</script>
+</body>
+</html>
